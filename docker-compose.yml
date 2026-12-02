@@ -3,9 +3,15 @@ services:
     build: .
     image: audio-bot:latest
     ports:
-      - "80:7860"
+      - "127.0.0.1:80:7860"
     environment:
       - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_MODEL_NAME=${GEMINI_MODEL_NAME:-gemini-3.5-flash-lite}
+      - GEMINI_FALLBACK_MODELS=${GEMINI_FALLBACK_MODELS:-gemini-3.1-flash-lite,gemini-2.5-flash-lite}
+      - STT_PROVIDER=${STT_PROVIDER:-google}
+      - REQUESTS_PER_MINUTE=${REQUESTS_PER_MINUTE:-10}
+      - REQUESTS_PER_DAY=${REQUESTS_PER_DAY:-200}
       - OPENAI_ORG_ID=${OPENAI_ORG_ID}
       - OPENAI_PROJECT_ID=${OPENAI_PROJECT_ID}
       - USE_LOCAL_WHISPER=False

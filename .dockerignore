@@ -13,3 +13,18 @@ flagged/
 !data/*.txt
 !data/*.csv
 !data/*.json
+
+# Additional release security exclusions
+.env.*
+**/.env
+**/.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.bak
+*.pre-*
+temp.mp3
+temp_speech.mp3
+venv/
+scratch/

@@ -1,24 +1,24 @@
-# AWS Free Tier Deployment Guide (Audio-Bot)
+# AudioBot deployment on AWS EC2
 
-This guide explains how to host your Audio-Bot on AWS for **$0/month** using the AWS Free Tier.
+AudioBot uses Docker on EC2 and serves visitors over HTTPS through Cloudflare Tunnel. Review AWS billing for the instance, storage, and network usage before provisioning.
 
 ## Prerequisites
-- An AWS Account (New accounts get 12 months free).
-- Your `OPENAI_API_KEY`.
+- An AWS account and a Cloudflare account with access to the demo hostname.
+- `GEMINI_API_KEY` for chat. `OPENAI_API_KEY` is needed only for the optional OpenAI transcription provider.
 
 ---
 
-## Step 1: Launch a Free Instance (EC2)
+## Step 1: Launch an EC2 instance
 
 1. Log in to the [AWS Management Console](https://console.aws.amazon.com/).
 2. Search for **EC2** and click **Launch Instance**.
 3. **Name:** `Audio-Bot-Server`
 4. **OS:** Select **Ubuntu** (22.04 or 24.04 LTS).
-5. **Instance Type:** Select **t2.micro** (Look for the "Free tier eligible" badge).
+5. **Instance Type:** Choose an instance with enough memory for the container. The original deployment used `t2.micro`.
 6. **Key Pair:** Create a new key pair, download the `.pem` file, and keep it safe.
 7. **Network Settings:** 
-   - Allow SSH traffic (Port 22).
-   - Allow HTTP traffic (Port 80).
+   - If using SSH, restrict inbound port 22 to your administrative IP range.
+   - The host's outbound tunnel carries web traffic. Keep application ingress on ports 80 and 7860 closed.
 8. Click **Launch Instance**.
 
 ---
@@ -57,11 +57,7 @@ exit
 
 ## Step 4: Deploy the Bot
 
-1. **Upload your files** to the server (or clone your repo if you have one on GitHub).
-   - From your local machine:
-     ```bash
-     scp -i "your-key.pem" -r ./Audio-Bot ubuntu@your-instance-public-ip:~/
-     ```
+1. Prepare a Git checkout of the approved revision on the server.
 2. **Log back in** to the server:
    ```bash
    ssh -i "your-key.pem" ubuntu@your-instance-public-ip
@@ -73,10 +69,12 @@ exit
    ```
    Paste your keys:
    ```env
-   OPENAI_API_KEY=your_actual_key_here
+   GEMINI_API_KEY=your_gemini_key_here
+   STT_PROVIDER=google
    USE_LOCAL_WHISPER=False
    ```
-   (Press `Ctrl+O`, `Enter`, `Ctrl+X` to save).
+   Keep the file out of Git and restrict its permissions.
+   Set `STT_PROVIDER=openai` and add `OPENAI_API_KEY` only if you want OpenAI transcription.
 
 4. **Start the Bot:**
    ```bash
@@ -85,11 +83,27 @@ exit
 
 ---
 
+## Step 5: Verify the Cloudflare Tunnel route
+
+The Cloudflare Tunnel service runs on the EC2 host. Its public hostname, `audiobot.getformcheck.com`, routes to `http://127.0.0.1:80`. Docker Compose binds that loopback port to the Gradio container on port 7860. Verify the local origin on the host and the HTTPS page from outside AWS.
+
+## Validate a candidate before restarting production
+
+Build from the reviewed release directory and assign a unique image tag. The candidate tests and startup check need no API credentials. Keep the production service on its current image during validation.
+
+```sh
+DOCKER_BUILDKIT=0 docker build -t audio-bot:candidate .
+docker run --rm --network none audio-bot:candidate python -m unittest discover -s tests -v
+docker run --rm --network none audio-bot:candidate python -m pip check
+```
+
+Before cutover, record the running container ID and image ID and confirm that the rollback tag resolves to the running image. Use the existing production Compose project and environment file, a separate override selecting the validated candidate image, and `up -d --no-build --pull never --no-deps audio-bot`. Verify the loopback origin and public HTTPS page after cutover. For rollback, select the recorded rollback image and original Compose file with the same project name. The Cloudflare hostname and tunnel configuration do not need to change.
+
 ## Troubleshooting
 
 - **Out of Memory:** If the build fails on the server, build the image on your computer first, push it to **Docker Hub** or **AWS ECR**, and then pull it on the server.
-- **Port 80:** The bot is configured to run on Port 80. You can access it in your browser at: `http://your-instance-public-ip`
+- **Origin unavailable:** On the EC2 host, check `curl -fsS http://127.0.0.1:80/` and the container logs. If the origin responds but HTTPS fails, check the Cloudflare connector and hostname route.
 
 > [!IMPORTANT]
-> **Why is it free?**
-> The `t2.micro` is part of the 12-month free tier. By using `USE_LOCAL_WHISPER=False`, we offload the heavy work to OpenAI's API, allowing the bot to run comfortably on this tiny free server.
+> **Memory usage**
+> Keep `USE_LOCAL_WHISPER=False` on the small instance. Remote transcription avoids loading the local Whisper model.

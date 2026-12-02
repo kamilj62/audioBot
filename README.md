@@ -1,6 +1,6 @@
 # AudioBot — GenAI Voice Chatbot
 
-A modular, voice-enabled AI chatbot built with Python, OpenAI, and Gradio. Supports multiple bot personas (travel agent, financial advisor, call center rep, interview coach) with real-time speech-to-text input and text-to-speech responses. Deployed on AWS EC2 via Docker.
+A voice-enabled chatbot built with Python, Gemini, and Gradio. Supports travel, financial education, call center, and interview coaching personas. The browser records microphone input, displays streamed text, and can play spoken responses. The demo runs on AWS EC2 in Docker behind Cloudflare Tunnel.
 
 > **My Contributions:** Built on an open-source GenAI voice framework. I extended it with an interview coach persona and handled end-to-end deployment to AWS EC2 using Docker — including server setup, swap configuration, containerization, and making the app publicly accessible.
 
@@ -11,14 +11,14 @@ A modular, voice-enabled AI chatbot built with Python, OpenAI, and Gradio. Suppo
 - 🎙️ **Speaks and listens** — uses your microphone for input and plays responses through your speakers
 - 🤖 **Multiple bot personas** — switch between travel, financial, call center, and interview coach bots via context files
 - 🌐 **Web UI** — interactive Gradio interface accessible in the browser
-- ☁️ **Cloud deployed** — runs on AWS EC2 (free tier) via Docker
-- 🔊 **Flexible audio** — supports OpenAI Whisper API for transcription and gTTS/pyttsx3 for speech output
+- ☁️ **Cloud deployed** — runs on AWS EC2 via Docker behind Cloudflare Tunnel
+- 🔊 **Flexible audio** — Google speech recognition is the browser default. OpenAI Whisper and local Whisper are optional. Browser playback uses gTTS when enabled.
 
 ---
 
 ## Demo
 
-🌐 **Live Demo:** [http://50.18.70.71/](http://50.18.70.71/)
+🌐 **Live Demo:** [https://audiobot.getformcheck.com/](https://audiobot.getformcheck.com/)
 
 ![AudioBot UI](assets/image.png)
 
@@ -29,14 +29,14 @@ A modular, voice-enabled AI chatbot built with Python, OpenAI, and Gradio. Suppo
 | Layer | Technology |
 |---|---|
 | Language | Python 3.10+ |
-| LLM | OpenAI GPT-3.5 Turbo |
-| Speech-to-Text | OpenAI Whisper API, SpeechRecognition |
-| Text-to-Speech | gTTS, pyttsx3 |
+| LLM | Gemini through its OpenAI-compatible API |
+| Speech-to-Text | Google via SpeechRecognition by default, with OpenAI or local Whisper as alternatives |
+| Text-to-Speech | gTTS for optional browser playback |
 | Audio Processing | PyDub, ffmpeg, PyAudio |
 | Web UI | Gradio |
 | Dependency Management | Poetry |
 | Containerization | Docker + Docker Compose |
-| Cloud Deployment | AWS EC2 (t2.micro, Free Tier) |
+| Cloud Deployment | AWS EC2 and Cloudflare Tunnel |
 
 ---
 
@@ -73,7 +73,7 @@ audioBot/
 │   ├── logger/
 │   │   └── log_utils.py              # Custom logging utility
 │   ├── models/
-│   │   ├── open_ai.py                # OpenAI API wrapper (chat + streaming)
+│   │   ├── open_ai.py                # Gemini chat through the OpenAI-compatible client
 │   │   └── claude_sonnet.py          # Claude model config
 │   ├── moderation/
 │   │   └── responses.py              # Response filtering
@@ -96,7 +96,7 @@ audioBot/
 - Python 3.10 or 3.12
 - [Poetry](https://python-poetry.org/docs/#installing-with-the-official-installer)
 - [ffmpeg](https://www.ffmpeg.org/download.html)
-- An [OpenAI API key](https://platform.openai.com/docs/quickstart)
+- A [Gemini API key](https://ai.google.dev/gemini-api/docs/api-key) for chat. An OpenAI API key is only needed for OpenAI transcription.
 
 ### 1. Clone the repo
 
@@ -135,9 +135,12 @@ playwright install
 Create a `.env` file in the root:
 
 ```env
-OPENAI_API_KEY=your_key_here
+GEMINI_API_KEY=your_gemini_key_here
+STT_PROVIDER=google
 USE_LOCAL_WHISPER=False
 ```
+
+Use `GEMINI_MODEL_NAME` and `GEMINI_FALLBACK_MODELS` to override the primary model and comma-separated fallbacks. Set `STT_PROVIDER=openai` and supply `OPENAI_API_KEY` to use OpenAI Whisper. Local Whisper requires the optional model dependencies and sufficient memory.
 
 ### 5. Run the app
 
@@ -154,20 +157,32 @@ poetry run RunChatBotScript
 
 ---
 
+## Public demo limits and verification
+
+The public application runs on Python 3.10 and Gradio 6.12.0. The Docker build installs the application dependencies from `requirements-production.txt` and runs `pip check`. Poetry installs the broader local development and notebook dependencies.
+
+The web app accepts messages up to 4,000 characters and microphone uploads up to 20 MB, 60 seconds, and 6,000,000 samples. Prior model context is limited to 10 turns and 24,000 characters. The queue accepts up to 10 pending requests and runs one AI callback at a time. The process-wide sliding request limits default to 10 per minute and 200 per 24 hours. Configure them with `REQUESTS_PER_MINUTE` and `REQUESTS_PER_DAY`. Their counters reset when the process restarts.
+
+Microphone input is sent to the configured transcription provider unless local Whisper is enabled. Gemini processes chat messages, and enabled browser playback sends answer text to Google text-to-speech. Gradio's periodic cache cleanup removes files older than one hour when it runs. Use synthetic data for testing and avoid sensitive content in the public demo.
+
+Run the permanent regression suite without provider keys or API calls:
+
+```sh
+python -m unittest discover -s tests -v
+```
+
 ## AWS Deployment
 
-This app is deployed on AWS EC2 (t2.micro free tier) using Docker. See the full step-by-step guide in [`aws_deployment_guide.md`](aws_deployment_guide.md).
+This app is deployed on AWS EC2 using Docker and Cloudflare Tunnel. See the full step-by-step guide in [`aws_deployment_guide.md`](aws_deployment_guide.md).
 
 **Quick summary:**
-1. Launch a t2.micro EC2 instance (Ubuntu)
-2. Install Docker on the instance
-3. Upload your `.env` file with your OpenAI key
-4. Run `docker-compose up -d --build`
-5. Access the Gradio UI at `http://your-ec2-public-ip`
+1. Configure the server with Docker and an untracked `.env` containing the Gemini key.
+2. Start AudioBot with Docker Compose. The published host port is bound to `127.0.0.1:80`.
+3. Run Cloudflare Tunnel on the host and route the HTTPS hostname to `http://127.0.0.1:80`.
 
-**Live instance:** [http://50.18.70.71/](http://50.18.70.71/)
+**Live instance:** [https://audiobot.getformcheck.com/](https://audiobot.getformcheck.com/)
 
-> The app uses `USE_LOCAL_WHISPER=False` to offload transcription to OpenAI's API, keeping memory usage low enough to run on the 1GB t2.micro instance.
+> With `USE_LOCAL_WHISPER=False`, the app uses remote transcription and avoids loading Whisper into the EC2 instance's memory.
 
 ---
 

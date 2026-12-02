@@ -1,6 +1,12 @@
 """LLM - llm.py"""
 from typing import Optional
-from openai import OpenAI
+import os
+from openai import (
+    OpenAI,
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+)
 
 from genai_voice.config.defaults import Config
 from genai_voice.logger.log_utils import LogLevels, log
@@ -37,13 +43,15 @@ class CustomOpenAIModel:
         log("Creating the OpenAI Model Client.")
         try:
             self.client = OpenAI(
-                api_key=api_key,
-                organization=organization,
-                project=project
+                api_key=Config.GEMINI_API_KEY,
+                base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+                timeout=15.0,
+                max_retries=0
             )
+            self.model_name_and_version = Config.GEMINI_MODEL_NAME
             log(f"Initialized OpenAI model: {self.model_name_and_version}", log_level)
         except Exception as e:
-            log(f"Failed to initialize OpenAI client: {e}", LogLevels.ON)
+            log(f"Failed to initialize Gemini client: {type(e).__name__}", LogLevels.ON)
             raise
 
     @property
@@ -59,7 +67,7 @@ class CustomOpenAIModel:
     def build_prompt(self, prompt: str, context: str) -> dict:
         """Build prompt for LLM"""
         prompt_template = {}
-        if self.model_name.startswith("gpt"):
+        if self.model_name.startswith(("gpt", "gemini")):
             prompt_template = {
                 "role": "system",
                 "content": f""" \
@@ -77,53 +85,113 @@ class CustomOpenAIModel:
             raise ValueError("Messages are empty.")
         if not config:
             config = self.model_config
-        if self.log_level == LogLevels.ON:
-            log(config)
         gen_cfg = config.generation
         response = self.client.chat.completions.create(
             model=self.model_name_and_version,
             messages=messages,
             temperature=gen_cfg["temperature"],
-            seed=gen_cfg["seed"],
             top_p=gen_cfg["top_p"],
             max_tokens=gen_cfg["max_output_tokens"],
-            response_format=gen_cfg["response_format"],
         )
-        if len(response.choices) > 0:
-            return response.choices[0].message.content
-        else:
-            raise ValueError(f"OpenAI didn't return any content: {response}")
+        content = response.choices[0].message.content if response.choices else None
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("Model returned no response text.")
+        return content
 
-    def generate_stream(self, messages: list, config: Optional[ModelGenerationConfig]):
-        """Send the message to the model and yield response chunks"""
+    def _candidate_models(self):
+        """Return primary model followed by configured alternatives."""
+        fallbacks = os.getenv(
+            "GEMINI_FALLBACK_MODELS",
+            "gemini-3.1-flash-lite,gemini-2.5-flash-lite"
+        )
+
+        models = [self.model_name_and_version]
+        models.extend(
+            model.strip()
+            for model in fallbacks.split(",")
+            if model.strip()
+        )
+
+        return list(dict.fromkeys(models))[:3]
+
+    @staticmethod
+    def _can_fallback(exc):
+        """Only switch models for eligible provider failures."""
+        if isinstance(exc, (APIConnectionError, APITimeoutError)):
+            return True
+
+        if isinstance(exc, APIStatusError):
+            return exc.status_code in (
+                404, 408, 429, 500, 502, 503, 504
+            )
+
+        return False
+
+    def generate_stream(
+        self,
+        messages: list,
+        config: Optional[ModelGenerationConfig]
+    ):
+        """Stream from primary model or a verified fallback."""
         if not messages:
             raise ValueError("Messages are empty.")
-        if not config:
-            config = self.model_config
-        
+
+        config = config or self.model_config
         gen_cfg = config.generation
-        stream = self.client.chat.completions.create(
-            model=self.model_name_and_version,
-            messages=messages,
-            temperature=gen_cfg["temperature"],
-            seed=gen_cfg["seed"],
-            top_p=gen_cfg["top_p"],
-            max_tokens=gen_cfg["max_output_tokens"],
-            response_format=gen_cfg["response_format"],
-            stream=True
-        )
-        
-        for chunk in stream:
-            if chunk.choices and chunk.choices[0].delta.content is not None:
-                yield chunk.choices[0].delta.content
+        models = self._candidate_models()
 
+        for index, model in enumerate(models):
+            emitted = False
 
-if __name__ == "__main__":
-    test_model = CustomOpenAIModel(api_key=Config.OPENAI_API_KEY)
-    test_config = test_model.config
-    test_prompt = test_model.build_prompt(prompt="What is the capital of the world?", context="")
-    test_messages = [test_prompt]
-    print(test_config)
-    print(type(test_config))
-    answer = test_model.generate(messages=test_messages, config=test_config)
-    log(answer)
+            try:
+                with self.client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                    temperature=gen_cfg["temperature"],
+                    top_p=gen_cfg["top_p"],
+                    max_tokens=gen_cfg["max_output_tokens"],
+                    stream=True
+                ) as stream:
+
+                    for chunk in stream:
+                        if not chunk.choices:
+                            continue
+
+                        content = chunk.choices[0].delta.content
+
+                        if content:
+                            emitted = True
+                            yield content
+
+                if emitted:
+                    return
+
+                log(
+                    f"Empty response from {model}",
+                    LogLevels.ON
+                )
+
+                # Do not bypass an intentional empty response.
+                raise RuntimeError("Model returned no response text")
+
+            except Exception as exc:
+                log(
+                    f"Model {model} failed: "
+                    f"{type(exc).__name__}",
+                    LogLevels.ON
+                )
+
+                if emitted:
+                    # Never mix two models' streamed responses.
+                    raise
+
+                if not self._can_fallback(exc):
+                    raise
+
+                if index == len(models) - 1:
+                    raise
+
+                log(
+                    f"Switching to fallback: {models[index + 1]}",
+                    LogLevels.ON
+                )

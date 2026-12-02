@@ -69,7 +69,7 @@ class Audio:
         phrase: the string to convert to speech
         """
 
-        print(f"Bot said: {phrase}")
+        print("Generating assistant speech.")
         
         # Generate unique filenames to avoid permission errors if multiple threads run
         import uuid
@@ -106,7 +106,7 @@ class Audio:
             print("Audio finished playing.")
             
         except Exception as e:
-            print(f"Error in communicate: {e}")
+            print(f"Audio processing failed: {type(e).__name__}")
         finally:
             # Cleanup (Optional but good practice)
             # Remove the temporary files to keep the filesystem clean.
@@ -116,7 +116,7 @@ class Audio:
                 try:
                     os.remove(temp_wav)
                 except Exception as cleanup_error:
-                    print(f"Warning: Could not remove temp file {temp_wav}: {cleanup_error}")
+                    print(f"Temporary audio cleanup failed: {type(cleanup_error).__name__}")
 
     def recognize_speech_from_mic(self):
         """Transcribes speech from a microphone
@@ -224,6 +224,46 @@ class Audio:
         ]
         return prompt
 
+    def transcribe_via_google(self, audio):
+        """Transcribe browser recordings using Google over HTTPS."""
+        sampling_rate, samples = audio
+
+        samples = np.asarray(samples, dtype=np.float32)
+
+        if samples.size == 0:
+            return ""
+
+        if samples.ndim > 1:
+            samples = samples.mean(axis=1)
+
+        if not np.isfinite(samples).all():
+            raise ValueError("Invalid audio samples")
+
+        peak = np.max(np.abs(samples))
+
+        if peak == 0:
+            return ""
+
+        samples = (samples / peak * 32767).astype("<i2")
+
+        recording = sr.AudioData(
+            samples.tobytes(),
+            int(sampling_rate),
+            2
+        )
+
+        recognizer = sr.Recognizer()
+        recognizer.operation_timeout = 15
+
+        try:
+            return recognizer.recognize_google(
+                recording,
+                language="en-US",
+                endpoint="https://www.google.com/speech-api/v2/recognize"
+            )
+        except sr.UnknownValueError:
+            return ""
+
     def transcribe_via_api(self, audio):
         """Transcribe audio using OpenAI Whisper API (saves RAM)"""
         import tempfile
@@ -259,10 +299,20 @@ class Audio:
     def get_prompt_from_gradio_audio(self, audio, use_api=True):
         """
         Converts audio captured from gradio to text.
-        use_api: If True, uses OpenAI API (saves RAM). If False, uses local Whisper.
+        use_api: If True, uses the configured STT_PROVIDER (Google by default). If False, uses local Whisper.
         """
         if use_api:
-            return self.transcribe_via_api(audio)
+            provider = os.getenv(
+                "STT_PROVIDER", "google"
+            ).strip().lower()
+
+            if provider == "google":
+                return self.transcribe_via_google(audio)
+
+            if provider == "openai":
+                return self.transcribe_via_api(audio)
+
+            raise ValueError("Unsupported transcription provider")
             
         transcriber = self._get_transcriber()
         print("Transcribing locally...")
@@ -305,4 +355,5 @@ if __name__ == "__main__":
     print(recognized_mics)
     test_audio.initialize_microphone(built_in_idx)
     test_audio.communicate("Hello class.")
-    print(test_audio.recognize_speech_from_mic())
+    result = test_audio.recognize_speech_from_mic()
+    print("Microphone transcription succeeded." if result["success"] else "Microphone transcription failed.")
