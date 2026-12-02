@@ -28,3 +28,12 @@ temp_speech.mp3
 # Project specific
 libs/
 scratch/
+
+# Additional release security exclusions
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.bak
+*.pre-*

@@ -21,20 +21,10 @@ RUN wget https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.t
 # Set working directory
 WORKDIR /app
 
-# 3. Fast library install
-RUN pip install --no-cache-dir \
-    openai \
-    speechrecognition \
-    soundfile \
-    gtts \
-    pydub \
-    pyaudio \
-    pyttsx3 \
-    gradio \
-    "pydantic<2.10" \
-    python-dotenv \
-    python-multipart \
-    numpy
+# 3. Install verified production dependencies
+COPY requirements-production.txt .
+RUN pip install --no-cache-dir -r requirements-production.txt \
+    && python -m pip check
 
 # Copy the application code
 COPY . .

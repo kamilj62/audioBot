@@ -190,7 +190,7 @@ class ChatBot:
         audio: object containing sampling frequency and raw audio data
         use_api: Whether to use OpenAI API for transcription (saves RAM)
         """
-        log(f"Getting prompt from audio device: {audio}")
+        log("Processing microphone recording.")
         if not audio:
             return None
         return self.audio.get_prompt_from_gradio_audio(audio, use_api=use_api)

@@ -13,7 +13,9 @@ load_dotenv(override=True)
 class Config:
     """LLM Config"""
 
-    MODEL_GPT_TURBO_NAME = "gpt-4-turbo"
+    MODEL_GPT_TURBO_NAME = "gpt-4o-mini"
+    GEMINI_MODEL_NAME = os.getenv("GEMINI_MODEL_NAME", "gemini-3.5-flash-lite")
+    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
     OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
     OPENAI_ORG_ID = os.getenv("OPENAI_ORG_ID")
     OPENAI_PROJECT_ID = os.getenv("OPENAI_PROJECT_ID")
@@ -22,18 +24,3 @@ class Config:
     TOP_K = 40
     MAX_OUTPUT_TOKENS = 2048
     WEB_SCRAPER_OUTPUT_FILE = "data/context.txt"
-
-    def __repr__(self):
-        return f"""
-        Default(MODEL_GPT_TURBO_NAME='{self.MODEL_GPT_TURBO_NAME}', 
-        OPENAI_API_KEY='{self.OPENAI_API_KEY}', 
-        TEMPERATURE={self.TEMPERATURE}, 
-        TOP_P={self.TOP_P}, 
-        TOP_K={self.TOP_K}, 
-        MAX_OUTPUT_TOKENS={self.MAX_OUTPUT_TOKENS}, 
-        WEB_SCRAP_OUTPUT_DIR={self.WEB_SCRAPER_OUTPUT_FILE})"""
-
-
-if __name__ == "__main__":
-    default_config = Config()
-    print(default_config)
